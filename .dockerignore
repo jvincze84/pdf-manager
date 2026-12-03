@@ -3,3 +3,6 @@ data
 *.pyc
 .git
 tests/output
+.env
+secrets
+*.sa.json

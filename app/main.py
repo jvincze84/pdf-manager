@@ -1,5 +1,3 @@
-import filecmp
-import hashlib
 import html
 import json
 import logging
@@ -18,7 +16,8 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import db, workers
+from . import db, gdrive, workers
+from .hashing import PdfHasher, file_sha256, same_content
 from .search import build_match
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -38,6 +37,7 @@ APP_NAME = os.environ.get("APP_NAME", "").strip() or "PDF Manager"
 async def lifespan(_app):
     db.init_db()
     workers.start()
+    gdrive.start()
     yield
 
 
@@ -339,7 +339,7 @@ async def upload_document(
 
     filename = clean_filename(file.filename or relpath)
     tmp_path = db.TMP_DIR / f"upload-{os.getpid()}-{id(file)}-{datetime.now().timestamp()}.part"
-    sha = hashlib.sha256()
+    sha = PdfHasher()
     size = 0
     head = b""
     try:
@@ -589,7 +589,7 @@ def delete_duplicates(body: DuplicateDelete):
                     continue
                 o_path = db.LIBRARY_DIR / o["rel_path"]
                 try:
-                    same = o_path.is_file() and filecmp.cmp(k_path, o_path, shallow=False)
+                    same = o_path.is_file() and same_content(k_path, o_path)
                 except OSError:
                     same = False
                 if not same:
@@ -703,6 +703,7 @@ def status(since: int | None = None):
     ]
     out["ocr_lang"] = workers.OCR_LANG
     out["ocr_parallel"] = workers.OCR_PARALLEL
+    out["gdrive"] = {"enabled": gdrive.enabled(), "running": gdrive.state["running"]}
     if since is not None:
         out["changes"] = workers.changes_since(since)
     return out
@@ -750,15 +751,12 @@ def rescan():
         if rel in known:
             continue
         try:
-            sha = hashlib.sha256()
-            with open(path, "rb") as fh:
-                while chunk := fh.read(1024 * 1024):
-                    sha.update(chunk)
+            digest = file_sha256(path)
             st = path.stat()
             folder = path.parent.relative_to(db.LIBRARY_DIR).as_posix()
             with db.transaction() as conn:
                 insert_document(conn, filename=path.name, folder="" if folder == "." else folder,
-                                rel_path=rel, size=st.st_size, sha256=sha.hexdigest(),
+                                rel_path=rel, size=st.st_size, sha256=digest,
                                 file_date=iso_from_ts(st.st_mtime))
             added += 1
         except OSError as e:
@@ -775,6 +773,28 @@ def rescan():
     if added or removed:
         workers.mark_changed(reload=True)
     return {"added": added, "removed": removed}
+
+
+# --------------------------------------------------------------------------- Google Drive sync
+
+@app.get("/api/gdrive")
+def gdrive_status(since: int = 0):
+    """Sync configuration (from env), state and the console lines after `since`."""
+    return {**gdrive.config(), **{k: gdrive.state[k] for k in
+            ("running", "started_at", "finished_at", "result", "next_at")},
+            "log": gdrive.lines_since(since)}
+
+
+@app.post("/api/gdrive/sync")
+def gdrive_sync():
+    if not gdrive.enabled():
+        raise HTTPException(400, "Google Drive sync is not configured (set GDRIVE_REMOTE)")
+    return {"started": gdrive.start_sync()}
+
+
+@app.post("/api/gdrive/cancel")
+def gdrive_cancel():
+    return {"cancelled": gdrive.cancel()}
 
 
 @app.post("/api/dates/refresh")

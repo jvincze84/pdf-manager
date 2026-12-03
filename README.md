@@ -30,7 +30,8 @@ All URLs are relative, so it also works under a sub-path (e.g. `https://example.
 - **Built-in PDF viewer** ([PDF.js](https://mozilla.github.io/pdf.js/), bundled at image build time): clicking a file name opens it inside the app with a Back button (works the same in the installed app on Android/iOS), plus *Open in browser* (the browser's own PDF viewer) and *Download* – both are also in each row's action buttons. The PDF.js version is the `PDFJS_VERSION` build arg in the Dockerfile.
 - **Installable as an app (PWA)**: in Chrome/Edge use the install icon in the address bar (or menu → "Install PDF Manager"), on Android "Add to home screen", on iOS Safari Share → "Add to Home Screen". Requires HTTPS (or `localhost`).
 - Light / dark theme (follows the system by default, toggle top right).
-- **Find duplicates** (⋯ menu): lists groups of files with exactly the same content (byte-identical, SHA-256), wherever they are and whatever their names. Pick the copy to keep in each group (suggested: the OCR'd one, then the one with most tags, then the oldest) or *Keep all*, then delete the rest in one go. Tags of the deleted copies – and their OCR text, if the kept copy has none – are moved to the kept copy. Files are compared byte by byte again right before deleting. Direct link: `/#duplicates`.
+- **Find duplicates** (⋯ menu): lists groups of files with exactly the same content (byte-identical, SHA-256), wherever they are and whatever their names. The only difference allowed is whitespace after the PDF's final `%%EOF` marker (e.g. a stray line break some upload / sync tools append), which PDF readers ignore. Pick the copy to keep in each group (suggested: the OCR'd one, then the one with most tags, then the oldest) or *Keep all*, then delete the rest in one go. Tags of the deleted copies – and their OCR text, if the kept copy has none – are moved to the kept copy. Files are compared byte by byte again (with the same rule) right before deleting. The same check is used for skipping duplicates on upload and Google Drive sync. Direct link: `/#duplicates`.
+- **Sync from Google Drive** (*Google Drive* button next to *Upload*, shown when configured): downloads the PDFs of one Drive folder (with subfolders) into a library folder, with a live console – see below.
 - **Rescan library folder** (⋯ menu): imports PDFs copied directly into `data/library`, and removes entries whose file is gone.
 - **Document date** (*Date* column) vs. **upload date** (*Added* column) – see below.
 
@@ -52,6 +53,60 @@ The date is computed in the background together with the text extraction (upload
 
 Syncs the database with the files on disk (`data/library`): PDFs that are on disk but not in the database are added (folder = sub-directory, text extracted automatically), and entries whose file no longer exists are removed. Use it after copying files into the library directly or when mounting an existing collection. Renaming/moving files on disk counts as delete + add (tags and OCR text are lost) – rename/move inside the app instead.
 
+## Sync from Google Drive
+
+Downloads the PDFs of one Google Drive folder (and its subfolders) into a library folder, using [rclone](https://rclone.org/drive/) (bundled in the image). **Download only:** nothing is ever deleted or overwritten – neither on Drive nor in the library.
+
+- The **Google Drive** button next to *Upload* (only shown when `GDRIVE_REMOTE` is set; it pulses while a sync runs) opens a dialog with the settings, a **Sync now** / **Cancel sync** button and a live console (rclone output + every imported file). While a sync runs, the status bar shows a link to it. Direct link: `/#gdrive`.
+- Only new files are downloaded: every synced Drive file is remembered (file ID, size, modification time), so documents you delete, rename or move in the app are **not downloaded again**.
+- A file that changed on Drive since the last sync is added as a new copy (`name (1).pdf`); the old one stays.
+- Files whose content is already somewhere in the library (same SHA-256) are skipped.
+- Drive allows several files with the same name in one folder: each of them is downloaded (by file ID) and gets a unique name (`name (1).pdf`) unless its content is already in the library.
+- Drive subfolders become subfolders of the target folder. Non-PDF files and Google Docs are ignored.
+- Downloaded documents go through the normal pipeline (text extraction, document date – the Drive modification time is the file date). OCR is still on demand only.
+
+Configuration – environment variables only:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `GDRIVE_REMOTE` | – | rclone remote name (e.g. `gdrive`). Unset = feature off. |
+| `GDRIVE_FOLDER` | Drive root | Folder path on Drive, by name, e.g. `Scans/Invoices` |
+| `GDRIVE_FOLDER_ID` | – | Or the folder ID (from the folder URL `drive.google.com/drive/folders/<ID>`). `GDRIVE_FOLDER` is then relative to it (normally leave it empty). |
+| `GDRIVE_TARGET` | `Google Drive` | Library folder to download into |
+| `GDRIVE_SYNC_INTERVAL` | `0` | Automatic sync every N minutes (`0` = only with the button) |
+| `GDRIVE_RCLONE_ARGS` | – | Extra rclone flags, e.g. `--drive-shared-with-me` (folders shared with you) or `--bwlimit 5M` |
+
+The Google credentials are rclone's own: environment variables `RCLONE_CONFIG_<REMOTE>_<OPTION>` (remote name upper-case, e.g. `RCLONE_CONFIG_GDRIVE_TYPE`), or an `rclone.conf` file mounted into the container with `RCLONE_CONFIG=/path/rclone.conf`.
+
+The compose file reads all of these from a **`.env` file** next to it (`cp .env.example .env`) and mounts **`./secrets`** read-only at `/secrets`. Both are git-ignored and excluded from the Docker build – keep credentials there, never in `docker-compose.yml`.
+
+**Option 1 – service account (recommended):** no personal login and no token that expires.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/): create a project, enable the **Google Drive API**, create a **service account** and download a JSON key for it.
+2. In Google Drive, **share the folder with the service account's e-mail address** (`...@....iam.gserviceaccount.com`, *Viewer* is enough).
+3. Save the key as `secrets/sa.json` and set in `.env`:
+
+```bash
+GDRIVE_REMOTE=gdrive
+GDRIVE_FOLDER_ID=1AbC...xyz                 # the shared folder (a service account sees only what is shared with it)
+RCLONE_CONFIG_GDRIVE_TYPE=drive
+RCLONE_CONFIG_GDRIVE_SCOPE=drive.readonly
+RCLONE_CONFIG_GDRIVE_SERVICE_ACCOUNT_FILE=/secrets/sa.json
+```
+
+**Option 2 – your own Google account (OAuth token).** On any computer with a browser, [install rclone](https://rclone.org/install/) and run `rclone authorize drive`, log in, and put the printed token into `.env` (one line, in single quotes):
+
+```bash
+GDRIVE_REMOTE=gdrive
+GDRIVE_FOLDER=Scans
+RCLONE_CONFIG_GDRIVE_TYPE=drive
+RCLONE_CONFIG_GDRIVE_TOKEN='{"access_token":"...","token_type":"Bearer","refresh_token":"...","expiry":"..."}'
+```
+
+rclone refreshes the access token on every run using the refresh token. The refresh token itself can still be revoked by Google, and then you have to authorize again: **rclone's built-in Google client ID is shared by all rclone users, rate-limited, and being retired during 2026** (rclone prints a notice about it in the console) – [create your own](https://rclone.org/drive/#making-your-own-client-id), set `RCLONE_CONFIG_GDRIVE_CLIENT_ID` / `RCLONE_CONFIG_GDRIVE_CLIENT_SECRET`, run `rclone authorize drive <client_id> <client_secret>`, and publish the app "In production" (in "Testing" mode Google revokes the token after 7 days). Every new authorization issues a new refresh token and Google limits how many stay valid, so don't re-authorize needlessly.
+
+Any other rclone remote type works the same way (OneDrive, Dropbox, SFTP, …) – only the name of the feature says Google Drive.
+
 ## Configuration (docker-compose.yml)
 
 | Variable        | Default   | Meaning |
@@ -61,6 +116,7 @@ Syncs the database with the files on disk (`data/library`): PDFs that are on dis
 | `OCR_DPI`       | `300`     | Render resolution for OCR |
 | `OCR_PARALLEL`  | `2`       | Tesseract processes running at once (shared by all documents: a long document uses all of them for its pages, short documents are OCR'd side by side). Up to about the number of CPU cores. |
 | `MAX_UPLOAD_MB` | `500`     | Max size per uploaded file |
+| `GDRIVE_*`, `RCLONE_CONFIG_*` | – | Google Drive sync, in `.env` – see above |
 | `TZ`            | `UTC`     | Time zone used for dates that have none (times in file names, some PDF dates), e.g. `Europe/Budapest` |
 
 ## Data
@@ -81,7 +137,7 @@ Reverse proxy notes:
 
 ## API
 
-Everything the UI does goes through a small JSON API under `/api/` (e.g. `GET /api/documents?q=...&name=...&folder=...&tag=...&ocr=...`, `POST /api/documents/upload`, `POST /api/ocr/unprocessed?folder=...`, `POST /api/rescan`, `POST /api/dates/refresh?folder=...`, `GET /api/duplicates`, `POST /api/duplicates/delete`). Interactive docs: `/docs`.
+Everything the UI does goes through a small JSON API under `/api/` (e.g. `GET /api/documents?q=...&name=...&folder=...&tag=...&ocr=...`, `POST /api/documents/upload`, `POST /api/ocr/unprocessed?folder=...`, `POST /api/rescan`, `POST /api/dates/refresh?folder=...`, `GET /api/gdrive?since=...` (sync state + console lines), `POST /api/gdrive/sync`, `POST /api/gdrive/cancel`, `GET /api/duplicates`, `POST /api/duplicates/delete`). Interactive docs: `/docs`.
 
 ## Development & tests
 
@@ -91,7 +147,7 @@ Tests run inside Docker (same image as production + pytest), nothing needs to be
 tests/run.sh                    # JS syntax check + all pytest tests (~1 min)
 tests/run.sh -k name_search     # only some tests
 tests/run.sh tests/test_ocr.py  # one file
-tests/screenshot.sh             # start app with sample data, save light/dark/search/duplicates/viewer screenshots to tests/output/
+tests/screenshot.sh             # start app with sample data, save light/dark/search/duplicates/gdrive/viewer screenshots to tests/output/
 tests/scroll_check.sh           # browser check of the incremental list loading (230 docs)
 ```
 
@@ -102,7 +158,9 @@ App icons are generated from the SVG in `scripts/make_icons.py`:
 |------|------|
 | `tests/test_search_syntax.py` | search string -> FTS5 query translation (unit tests) |
 | `tests/test_api.py` | upload, duplicate skipping, find/delete duplicates, content & file-name search, folders, tags, rename/move, delete, rescan, downloads, offset/limit paging, batch refresh, change log, PWA files |
+| `tests/test_hashing.py` | content hash normalization (whitespace after `%%EOF`), upload / duplicates with a stray CRLF, migration of old hashes |
 | `tests/test_dates.py` | document date: PDF/XMP date and file-name parsing, priority order, rename, refresh, DB migration |
 | `tests/test_ocr.py` | OCR single / unprocessed / all / per folder / cancel (queued + running) / bulk / multi-page / parallel documents (real tesseract) |
+| `tests/test_gdrive.py` | Google Drive sync with a local rclone remote: new files, same-named Drive files (by ID), subfolders, nothing re-downloaded, deleted-in-app not re-downloaded, changed file = new copy, content duplicates, errors |
 | `tests/seed.py` | uploads sample PDFs to a running instance (`python tests/seed.py http://host:port [--many N]`) |
 | `tests/viewer_check.js` | built-in PDF viewer check in a current headless Chrome (list → viewer → Back), run by `screenshot.sh` |

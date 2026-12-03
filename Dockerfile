@@ -8,6 +8,17 @@ zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(url).read())).extractall('/pdf
  && find /pdfjs -name '*.map' -delete \
  && rm -f /pdfjs/web/compressed.tracemonkey-pldi-09.pdf
 
+# ---- rclone (Google Drive sync), official static binary
+FROM python:3.12-slim AS rclone
+ARG RCLONE_VERSION=1.76.0
+ARG TARGETARCH
+RUN python -c "import io, sys, urllib.request, zipfile; \
+v, arch = sys.argv[1], sys.argv[2] or 'amd64'; \
+z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(f'https://github.com/rclone/rclone/releases/download/v{v}/rclone-v{v}-linux-{arch}.zip').read())); \
+n = next(n for n in z.namelist() if n.endswith('/rclone')); \
+open('/rclone', 'wb').write(z.read(n))" "$RCLONE_VERSION" "$TARGETARCH" \
+ && chmod 755 /rclone
+
 FROM python:3.12-slim AS app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -24,6 +35,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY --from=pdfjs /pdfjs /srv/pdfjs
+COPY --from=rclone /rclone /usr/local/bin/rclone
 COPY app ./app
 
 # ---- test image: app + pytest (build with --target test, see tests/run.sh)

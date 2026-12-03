@@ -353,7 +353,7 @@ async function pollStatus() {
   let active = false;
   try {
     const s = await api("status?since=" + (changeSeq ?? 0));
-    active = s.ocr_queued + s.ocr_running + s.text_pending > 0;
+    active = s.ocr_queued + s.ocr_running + s.text_pending > 0 || s.gdrive.running;
     $("#stats").innerHTML =
       `<b>${s.total}</b> documents · ${fmtSize(s.total_size)} · ` +
       `<span style="color:var(--ok)">OCR done: ${s.ocr_done}</span> · ` +
@@ -368,6 +368,9 @@ async function pollStatus() {
         esc(r.filename) + (r.progress ? ` (page ${r.progress.done}/${r.progress.total})` : "")).join(", ");
       parts.push(`OCR: ${running}, ${s.ocr_queued} queued${cur ? " — " + cur : ""}`);
     }
+    $("#gdriveBtn").hidden = !s.gdrive.enabled;
+    $("#gdriveBtn").classList.toggle("running", s.gdrive.running);
+    if (s.gdrive.running) parts.unshift(`<a href="#" data-open-gdrive>Google Drive sync running</a>`);
     $("#ocrActivity").innerHTML = parts.length ? `<span class="spinner"></span> ${parts.join(" · ")}` : "";
     const ch = s.changes;
     if (changeSeq !== null) {
@@ -742,10 +745,70 @@ async function deleteDuplicates() {
   } catch (e) { toast(e.message, "error"); }
 }
 
+// ------------------------------------------------------------------ Google Drive sync
+
+let gdriveSeq = 0, gdriveTimer = null, gdriveWasRunning = false;
+function consoleLineHtml(t) {
+  const body = t.slice(10); // after "HH:MM:SS  "
+  let cls = "";
+  if (/^\$ /.test(body)) cls = "cmd";
+  else if (/ERROR|FAILED|Failed to|CRITICAL/.test(body)) cls = "err";
+  else if (/^\s+added: |^Done in /.test(body)) cls = "ok";
+  else if (/^\s+INFO\s+:|^\s+NOTICE:/.test(body)) cls = "dim";
+  return `<div${cls ? ` class="${cls}"` : ""}>${esc(t)}</div>`;
+}
+async function refreshGdrive() {
+  clearTimeout(gdriveTimer);
+  if (!$("#gdriveDlg").open) return;
+  try {
+    const g = await api("gdrive?since=" + gdriveSeq);
+    $("#gdriveInfo").innerHTML = g.enabled
+      ? `<span class="muted">From Drive</span><b>${esc(g.source)}</b>` +
+        `<span class="muted">To folder</span><b>${esc(g.target || "/")}</b>` +
+        `<span class="muted">Automatic</span><span>${g.interval_min > 0 ? `every ${g.interval_min} min` + (g.next_at && !g.running ? ` · next ${fmtDate(g.next_at, true)}` : "") : "off (manual only)"}</span>` +
+        `<p class="muted">Download only: new PDFs are added, nothing is deleted or overwritten. Files you delete or move in the library are not downloaded again.</p>`
+      : `<p>Google Drive sync is not configured. Set <code>GDRIVE_REMOTE</code> (and the rclone credentials) in the container environment – see the README.</p>`;
+    const con = $("#gdriveConsole");
+    const atBottom = con.scrollHeight - con.scrollTop - con.clientHeight < 30;
+    if (g.log.reset) con.innerHTML = "";
+    if (g.log.lines.length) con.insertAdjacentHTML("beforeend", g.log.lines.map(consoleLineHtml).join(""));
+    if (!con.childElementCount) con.innerHTML = `<div class="dim">No sync has run since the server started.</div>`;
+    if (atBottom || g.log.reset) con.scrollTop = con.scrollHeight;
+    gdriveSeq = g.log.seq;
+    $("#gdriveStart").disabled = !g.enabled || g.running;
+    $("#gdriveCancel").hidden = !g.running;
+    const r = g.result;
+    $("#gdriveState").innerHTML = g.running ? `<span class="spinner"></span> Running…`
+      : r ? `Last sync ${fmtDate(g.finished_at, true)}: ` + (r.status === "ok"
+        ? `${r.added} added, ${r.duplicates} already in library` + (r.failed ? `, <span style="color:var(--bad)">${r.failed} failed</span>` : "")
+        : r.status === "cancelled" ? "cancelled" : `<span style="color:var(--bad)">${esc(r.error)}</span>`) : "";
+    if (gdriveWasRunning && !g.running) refreshAll();
+    gdriveWasRunning = g.running;
+    gdriveTimer = setTimeout(refreshGdrive, g.running ? 1000 : 5000);
+  } catch (e) {
+    $("#gdriveState").textContent = "Server unavailable: " + e.message;
+    gdriveTimer = setTimeout(refreshGdrive, 5000);
+  }
+}
+function openGdrive() {
+  gdriveSeq = 0;
+  $("#gdriveConsole").innerHTML = "";
+  if (!$("#gdriveDlg").open) $("#gdriveDlg").showModal();
+  refreshGdrive();
+}
+async function gdriveAction(path) {
+  try {
+    await api("gdrive/" + path, { method: "POST" });
+    setTimeout(refreshGdrive, 200);
+    pollStatusSoon();
+  } catch (e) { toast(e.message, "error"); }
+}
+
 // ------------------------------------------------------------------ wiring
 
 function init() {
   const openDupDialog = location.hash === "#duplicates"; // direct link to the duplicates dialog
+  const openGdriveDialog = location.hash === "#gdrive";
   readUrl();
   $("#q").value = state.q;
   $("#nameQ").value = state.name;
@@ -763,6 +826,9 @@ function init() {
   $("#nameQ").addEventListener("keydown", e => { if (e.key === "Escape") { $("#nameQ").value = ""; onNameSearch(); } });
   $("#ocrFolderUnprocessedBtn").onclick = () => ocrFolder(false);
   $("#ocrFolderAllBtn").onclick = () => ocrFolder(true);
+  $("#ocrActivity").addEventListener("click", e => {
+    if (e.target.closest("[data-open-gdrive]")) { e.preventDefault(); openGdrive(); }
+  });
 
   $("#searchHelpBtn").onclick = e => { e.stopPropagation(); $("#searchHelp").hidden = !$("#searchHelp").hidden; };
   $("#moreBtn").onclick = e => { e.stopPropagation(); $("#moreMenu").hidden = !$("#moreMenu").hidden; };
@@ -863,6 +929,10 @@ function init() {
   $("#dupDelete").onclick = deleteDuplicates;
   $("#dupKeepAll").onclick = () => { $$('#dupList input[value="all"]').forEach(i => { i.checked = true; }); updateDupState(); };
   $("#dupKeepSuggested").onclick = () => { $$("#dupList .dup-group").forEach(g => { $(".dup-item input", g).checked = true; }); updateDupState(); };
+  $("#gdriveBtn").onclick = openGdrive;
+  $("#gdriveStart").onclick = () => gdriveAction("sync");
+  $("#gdriveCancel").onclick = () => gdriveAction("cancel");
+  $("#gdriveDlg").addEventListener("close", () => clearTimeout(gdriveTimer));
   $("#rescanBtn").onclick = async () => {
     $("#moreMenu").hidden = true;
     toast("Scanning library folder…");
@@ -957,6 +1027,7 @@ function init() {
   refreshAll();
   pollStatus();
   if (openDupDialog) openDuplicates();
+  if (openGdriveDialog) openGdrive();
 }
 
 init();
