@@ -8,7 +8,7 @@ services:
       - "8888:8000"
     environment:
       # Name shown in the header, browser tab and installed app (PWA)
-      APP_NAME: "PDF Manager 😊"
+      APP_NAME: "PDF Manager TESZT 😊"
       # Tesseract languages used for OCR (installed: eng, hun, deu)
       OCR_LANG: "eng+hun"
       # Render resolution for OCR (higher = better quality, slower)
