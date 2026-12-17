@@ -41,6 +41,10 @@
     </div>
   </div>
   <div class="top-actions">
+    <button class="btn" id="gdriveBtn" type="button" title="Download new PDFs from the configured Google Drive folder" hidden>
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 8.5a4 4 0 0 1-.5 7.97M12 11v9m0 0l-3.5-3.5M12 20l3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span class="hide-narrow">Google Drive</span>
+    </button>
     <button class="btn primary" id="uploadBtn" type="button">
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 16V4m0 0l-5 5m5-5l5 5M4 20h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       Upload
@@ -242,6 +246,22 @@
       <span class="spacer"></span>
       <button class="btn" value="close" type="submit" formnovalidate>Close</button>
       <button class="btn primary danger-fill" type="button" id="dupDelete" disabled>Delete duplicates</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Google Drive sync dialog -->
+<dialog id="gdriveDlg" class="dlg wide">
+  <form method="dialog" class="dlg-inner" id="gdriveForm">
+    <h2>Sync from Google Drive</h2>
+    <div class="gdrive-info" id="gdriveInfo"></div>
+    <pre class="console" id="gdriveConsole"></pre>
+    <div class="dlg-actions">
+      <span class="muted gdrive-state" id="gdriveState"></span>
+      <span class="spacer"></span>
+      <button class="btn" value="close" type="submit" formnovalidate>Close</button>
+      <button class="btn danger" type="button" id="gdriveCancel" hidden>Cancel sync</button>
+      <button class="btn primary" type="button" id="gdriveStart" disabled>Sync now</button>
     </div>
   </form>
 </dialog>

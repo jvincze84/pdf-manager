@@ -6,9 +6,14 @@ services:
     restart: unless-stopped
     ports:
       - "8888:8000"
+    # Local settings and Google Drive sync (GDRIVE_*, RCLONE_CONFIG_*) - copy .env.example
+    # to .env. Keep credentials there or in ./secrets, never in this file.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Name shown in the header, browser tab and installed app (PWA)
-      APP_NAME: "PDF Manager 😊"
+      APP_NAME: "PDF Manager TESZT 😊"
       # Tesseract languages used for OCR (installed: eng, hun, deu)
       OCR_LANG: "eng+hun"
       # Render resolution for OCR (higher = better quality, slower)
@@ -25,3 +30,5 @@ services:
       - ./data:/data
       # Alternatively mount an existing PDF collection and use "Rescan library":
       # - /path/to/my/pdfs:/data/library
+      # Google Drive sync: service account key ./secrets/sa.json -> /secrets/sa.json
+      - ./secrets:/secrets:ro

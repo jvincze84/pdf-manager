@@ -294,6 +294,25 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 2px; pad
   font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
+/* ---------- Google Drive sync ---------- */
+#gdriveBtn.running { border-color: var(--primary); color: var(--primary); }
+#gdriveBtn.running svg { animation: gdrive-pulse 1.2s ease-in-out infinite; }
+@keyframes gdrive-pulse { 50% { opacity: .35; } }
+.gdrive-info { font-size: 13px; margin: -6px 0 10px; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; }
+.gdrive-info .muted { white-space: nowrap; }
+.gdrive-info b { word-break: break-all; font-weight: 600; }
+.gdrive-info p { grid-column: 1 / -1; margin: 0; }
+.console {
+  height: min(420px, 55vh); overflow: auto; margin: 0; padding: 10px 12px;
+  background: #0d1117; color: #c9d1d9; border-radius: 8px; border: 1px solid var(--border);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word;
+}
+.console .err { color: #ff7b72; }
+.console .ok { color: #7ee787; }
+.console .cmd { color: #79c0ff; }
+.console .dim { color: #8b949e; }
+.gdrive-state { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+
 /* ---------- duplicates ---------- */
 #dupDlg { max-height: calc(100vh - 30px); max-height: calc(100dvh - 30px); }
 #dupDlg[open] { display: flex; flex-direction: column; }

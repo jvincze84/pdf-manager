@@ -1,8 +1,11 @@
+import logging
 import os
 import sqlite3
 import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
+
+log = logging.getLogger("pdfmanager.db")
 
 DATA_DIR = Path(os.environ.get("DATA_DIR", "./data")).resolve()
 LIBRARY_DIR = DATA_DIR / "library"
@@ -48,6 +51,19 @@ CREATE TABLE IF NOT EXISTS document_tags (
 );
 CREATE INDEX IF NOT EXISTS idx_document_tags_tag ON document_tags(tag_id);
 
+-- Google Drive sync: remote files already downloaded (see gdrive.py), so files deleted or
+-- moved in the app are not downloaded again. doc_id may point to a deleted document.
+CREATE TABLE IF NOT EXISTS gdrive_files (
+    source     TEXT NOT NULL,     -- rclone source, e.g. gdrive:Scans
+    path       TEXT NOT NULL,     -- key: Drive file ID (path for remotes without IDs / old rows)
+    size       INTEGER,
+    mod_time   TEXT,
+    doc_id     INTEGER,
+    synced_at  TEXT,
+    drive_path TEXT,              -- path inside the source when synced
+    PRIMARY KEY (source, path)
+);
+
 -- rowid = documents.id
 CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
     filename, text, ocr_text,
@@ -66,6 +82,29 @@ def init_db():
             if cols and col not in cols:
                 conn.execute(f"ALTER TABLE documents ADD COLUMN {col} TEXT")
         conn.executescript(SCHEMA)
+        gcols = {r["name"] for r in conn.execute("PRAGMA table_info(gdrive_files)")}
+        if "drive_path" not in gcols:
+            conn.execute("ALTER TABLE gdrive_files ADD COLUMN drive_path TEXT")
+        if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+            _rehash_normalized(conn)
+            conn.execute("PRAGMA user_version = 1")
+
+
+def _rehash_normalized(conn):
+    """One-off migration to the normalized content hash (see hashing.py): only files that don't
+    end with exactly "%%EOF\\n" get a different hash, so only those are re-read."""
+    from .hashing import file_sha256, has_canonical_tail
+    n = 0
+    for r in conn.execute("SELECT id, rel_path FROM documents").fetchall():
+        path = LIBRARY_DIR / r["rel_path"]
+        try:
+            if path.is_file() and not has_canonical_tail(path):
+                conn.execute("UPDATE documents SET sha256=? WHERE id=?", (file_sha256(path), r["id"]))
+                n += 1
+        except OSError as e:
+            log.warning("Rehash: cannot read %s: %s", path, e)
+    if n:
+        log.info("Content hash normalized for %d documents", n)
 
 
 def fold(s: str | None) -> str:
