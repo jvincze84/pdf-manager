@@ -786,10 +786,11 @@ def gdrive_status(since: int = 0):
 
 
 @app.post("/api/gdrive/sync")
-def gdrive_sync():
+def gdrive_sync(redownload: bool = False):
+    """redownload=true also fetches synced files that were since deleted from the library."""
     if not gdrive.enabled():
         raise HTTPException(400, "Google Drive sync is not configured (set GDRIVE_REMOTE)")
-    return {"started": gdrive.start_sync()}
+    return {"started": gdrive.start_sync(redownload=redownload)}
 
 
 @app.post("/api/gdrive/cancel")

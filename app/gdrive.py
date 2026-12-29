@@ -8,7 +8,7 @@ RCLONE_CONFIG_<REMOTE>_* environment variables). One sync run:
    `rclone copy --files-from-raw` into a temp folder, then imported like uploads (never
    overwriting anything; content already in the library is skipped);
 3. every synced remote path is remembered in `gdrive_files`, so files deleted / moved / renamed
-   in the app are not downloaded again.
+   in the app are not downloaded again - unless the user asks for it ("Re-download deleted files").
 
 Nothing is ever deleted - neither on Drive nor in the library. The console log is in memory.
 """
@@ -197,7 +197,17 @@ def _key(f: dict) -> str:
     return f.get("ID") or f["Path"]
 
 
-def _sync() -> dict:
+def _deleted_keys(src: str) -> set[str]:
+    """Synced remote files whose document is not in the library any more. SQLite may reuse the ID
+    of a deleted document, so a document added after the sync is a different one."""
+    with db.connect() as conn:
+        return {r["path"] for r in conn.execute(
+            "SELECT g.path FROM gdrive_files g LEFT JOIN documents d "
+            "ON d.id = g.doc_id AND d.added_at <= g.synced_at "
+            "WHERE g.source=? AND d.id IS NULL", (src,))}
+
+
+def _sync(redownload: bool = False) -> dict:
     src = source()
     _out(f"Google Drive sync: {source_label()}  ->  library folder '{target_folder() or '/'}'")
     remote = _list_remote()
@@ -219,6 +229,13 @@ def _sync() -> dict:
                 conn.execute("UPDATE gdrive_files SET path=?, drive_path=? WHERE source=? AND path=?",
                              (k, f["Path"], src, f["Path"]))
                 known[k] = known.pop(f["Path"])
+
+    if redownload:
+        # forget them for this run only: the row is rewritten once the file is imported again
+        gone = _deleted_keys(src) & {_key(f) for f in remote}
+        for k in gone:
+            known.pop(k, None)
+        _out(f"{len(gone)} synced files are no longer in the library - downloading them again")
 
     def is_todo(f):
         r = known.get(_key(f))
@@ -298,7 +315,7 @@ def _sync() -> dict:
     return res
 
 
-def run_sync(trigger: str = "manual") -> bool:
+def run_sync(trigger: str = "manual", redownload: bool = False) -> bool:
     """Run one sync in this thread. Returns False if one is already running or sync is off."""
     if not enabled() or not _lock.acquire(blocking=False):
         return False
@@ -308,7 +325,7 @@ def run_sync(trigger: str = "manual") -> bool:
     try:
         if trigger != "manual":
             _out(f"--- {trigger} sync ---")
-        res = _sync()
+        res = _sync(redownload)
         res["status"] = "ok"
         _out(f"Done in {time.time() - t0:.0f}s: {res['added']} added, "
              f"{res['duplicates']} already in library, {res['failed']} failed")
@@ -328,10 +345,10 @@ def run_sync(trigger: str = "manual") -> bool:
     return True
 
 
-def start_sync(trigger: str = "manual") -> bool:
+def start_sync(trigger: str = "manual", redownload: bool = False) -> bool:
     if not enabled() or state["running"]:
         return False
-    threading.Thread(target=run_sync, args=(trigger,), name="gdrive-sync", daemon=True).start()
+    threading.Thread(target=run_sync, args=(trigger, redownload), name="gdrive-sync", daemon=True).start()
     return True
 
 

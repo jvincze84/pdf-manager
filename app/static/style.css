@@ -312,6 +312,7 @@ mark { background: var(--mark); color: var(--mark-text); border-radius: 2px; pad
 .console .cmd { color: #79c0ff; }
 .console .dim { color: #8b949e; }
 .gdrive-state { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+#gdriveDlg .dlg-actions { flex-wrap: wrap; justify-content: flex-end; }
 
 /* ---------- duplicates ---------- */
 #dupDlg { max-height: calc(100vh - 30px); max-height: calc(100dvh - 30px); }

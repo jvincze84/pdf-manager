@@ -3,6 +3,7 @@ in for Google Drive, so the real rclone binary and the whole pipeline are exerci
 import json
 import os
 import pathlib
+import time
 
 import pytest
 
@@ -143,3 +144,26 @@ def test_same_name_files_downloaded_by_id(client, drive, monkeypatch):
     contents["id-b"] = text_pdf("second twin, edited")
     res = sync(client)
     assert res["added"] == 1 and calls[-1] == "copyid"
+
+
+def test_redownload_deleted(client, drive):
+    for name in ("keep", "drop", "last"):
+        put(drive, f"{name}.pdf", text_pdf(f"{name} me"))
+    sync(client)
+    docs = {d["filename"]: d["id"] for d in client.get("/api/documents").json()["items"]}
+    client.delete(f"/api/documents/{docs['drop.pdf']}")
+    newest = max(docs, key=docs.get)  # its ID gets reused by the next upload
+    if newest != "drop.pdf":
+        client.delete(f"/api/documents/{docs[newest]}")
+    deleted = {"drop.pdf", newest}
+    wait_for(lambda: client.get("/api/status").json()["text_pending"] == 0)
+    time.sleep(1.1)  # timestamps have one second resolution
+    upload(client, text_pdf("unrelated"), "other.pdf")
+
+    assert sync(client)["added"] == 0  # a plain sync leaves them deleted
+
+    assert client.post("/api/gdrive/sync", params={"redownload": True}).json() == {"started": True}
+    wait_for(lambda: not client.get("/api/gdrive").json()["running"], timeout=60)
+    assert client.get("/api/gdrive").json()["result"]["added"] == len(deleted)
+    assert search(client, folder="Drive") == ["drop.pdf", "keep.pdf", "last.pdf"]
+    assert sync(client)["added"] == 0

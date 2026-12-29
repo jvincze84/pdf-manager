@@ -775,7 +775,7 @@ async function refreshGdrive() {
     if (!con.childElementCount) con.innerHTML = `<div class="dim">No sync has run since the server started.</div>`;
     if (atBottom || g.log.reset) con.scrollTop = con.scrollHeight;
     gdriveSeq = g.log.seq;
-    $("#gdriveStart").disabled = !g.enabled || g.running;
+    $("#gdriveStart").disabled = $("#gdriveRedownload").disabled = !g.enabled || g.running;
     $("#gdriveCancel").hidden = !g.running;
     const r = g.result;
     $("#gdriveState").innerHTML = g.running ? `<span class="spinner"></span> Running…`
@@ -931,6 +931,7 @@ function init() {
   $("#dupKeepSuggested").onclick = () => { $$("#dupList .dup-group").forEach(g => { $(".dup-item input", g).checked = true; }); updateDupState(); };
   $("#gdriveBtn").onclick = openGdrive;
   $("#gdriveStart").onclick = () => gdriveAction("sync");
+  $("#gdriveRedownload").onclick = () => gdriveAction("sync?redownload=true");
   $("#gdriveCancel").onclick = () => gdriveAction("cancel");
   $("#gdriveDlg").addEventListener("close", () => clearTimeout(gdriveTimer));
   $("#rescanBtn").onclick = async () => {

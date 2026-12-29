@@ -59,6 +59,7 @@ Downloads the PDFs of one Google Drive folder (and its subfolders) into a librar
 
 - The **Google Drive** button next to *Upload* (only shown when `GDRIVE_REMOTE` is set; it pulses while a sync runs) opens a dialog with the settings, a **Sync now** / **Cancel sync** button and a live console (rclone output + every imported file). While a sync runs, the status bar shows a link to it. Direct link: `/#gdrive`.
 - Only new files are downloaded: every synced Drive file is remembered (file ID, size, modification time), so documents you delete, rename or move in the app are **not downloaded again**.
+- **Re-download deleted files** (in the same dialog) runs a sync that also fetches the files whose document you have deleted from the library. Files whose content is still somewhere in the library are skipped; tags and OCR text of the deleted documents are not restored. Automatic syncs never do this. If you removed files directly from disk, run **Rescan library folder** first.
 - A file that changed on Drive since the last sync is added as a new copy (`name (1).pdf`); the old one stays.
 - Files whose content is already somewhere in the library (same SHA-256) are skipped.
 - Drive allows several files with the same name in one folder: each of them is downloaded (by file ID) and gets a unique name (`name (1).pdf`) unless its content is already in the library.
@@ -137,7 +138,7 @@ Reverse proxy notes:
 
 ## API
 
-Everything the UI does goes through a small JSON API under `/api/` (e.g. `GET /api/documents?q=...&name=...&folder=...&tag=...&ocr=...`, `POST /api/documents/upload`, `POST /api/ocr/unprocessed?folder=...`, `POST /api/rescan`, `POST /api/dates/refresh?folder=...`, `GET /api/gdrive?since=...` (sync state + console lines), `POST /api/gdrive/sync`, `POST /api/gdrive/cancel`, `GET /api/duplicates`, `POST /api/duplicates/delete`). Interactive docs: `/docs`.
+Everything the UI does goes through a small JSON API under `/api/` (e.g. `GET /api/documents?q=...&name=...&folder=...&tag=...&ocr=...`, `POST /api/documents/upload`, `POST /api/ocr/unprocessed?folder=...`, `POST /api/rescan`, `POST /api/dates/refresh?folder=...`, `GET /api/gdrive?since=...` (sync state + console lines), `POST /api/gdrive/sync?redownload=false`, `POST /api/gdrive/cancel`, `GET /api/duplicates`, `POST /api/duplicates/delete`). Interactive docs: `/docs`.
 
 ## Development & tests
 
